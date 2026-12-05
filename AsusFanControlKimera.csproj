@@ -66,6 +66,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="propeller.ico" />
+    <EmbeddedResource Include="UI\TrayWhite.ico">
+      <LogicalName>TrayWhite.ico</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="UI\TrayOutlined.ico">
+      <LogicalName>TrayOutlined.ico</LogicalName>
+    </EmbeddedResource>
     <None Include="App.config" />
     <None Include="README.md" />
     <None Include="LICENSE" />

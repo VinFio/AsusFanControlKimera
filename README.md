@@ -16,7 +16,7 @@ This project does not introduce a new hardware control engine. It combines the w
 - configurable hysteresis and update interval;
 - CPU temperature and RPM readings for all detected fans;
 - optional safety limits from 40% to 99%;
-- system tray support;
+- selectable notification area icon under **Options > Tray icon**: original black (default), white, or white with a dark outline;
 - built-in installation, update, and uninstallation, without a separate setup program;
 - minimized startup and startup with Windows without a UAC prompt at every login;
 - optional release of fan control when the application exits;

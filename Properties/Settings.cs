@@ -69,6 +69,9 @@ namespace AsusFanControlKimera.Properties
             set { this["DebugEnabled"] = value; }
         }
 
+        [UserScopedSetting, DefaultSettingValue("Black")]
+        public string TrayIconStyle { get { return (string)this["TrayIconStyle"]; } set { this["TrayIconStyle"] = value; } }
+
         [UserScopedSetting, DefaultSettingValue("it")]
         public string Language
         {

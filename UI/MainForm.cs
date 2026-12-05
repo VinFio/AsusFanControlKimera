@@ -47,6 +47,9 @@ namespace AsusFanControlKimera.UI
         private readonly ToolStripMenuItem italianLanguageItem = new ToolStripMenuItem();
         private readonly ToolStripMenuItem englishLanguageItem = new ToolStripMenuItem();
         private readonly ToolStripMenuItem russianLanguageItem = new ToolStripMenuItem();
+        private readonly ToolStripMenuItem trayIconStyleMenu = new ToolStripMenuItem();
+        private readonly Icon whiteTrayIcon = LoadTrayIcon("TrayWhite.ico");
+        private readonly Icon outlinedTrayIcon = LoadTrayIcon("TrayOutlined.ico");
         private readonly NotifyIcon trayIcon = new NotifyIcon();
         private readonly Bitmap trayModeIndicator = CreateTrayModeIndicator();
         private readonly Timer refreshTimer = new Timer();
@@ -125,6 +128,7 @@ namespace AsusFanControlKimera.UI
             startMinimizedItem.CheckedChanged += SettingsMenuChanged;
             startWithWindowsItem.CheckedChanged += StartWithWindowsChanged;
             debugItem.CheckedChanged += DebugChanged;
+            LocalizeItem(trayIconStyleMenu, "TrayIconStyle");
             var language = LocalizeItem(new ToolStripMenuItem(), "Language");
             LocalizeItem(italianLanguageItem, "Italian");
             LocalizeItem(englishLanguageItem, "English");
@@ -136,7 +140,7 @@ namespace AsusFanControlKimera.UI
                 italianLanguageItem, englishLanguageItem, russianLanguageItem
             });
             options.DropDownItems.AddRange(new ToolStripItem[] {
-                safeLimitsItem, releaseOnExitItem, minimizeToTrayItem,
+                safeLimitsItem, releaseOnExitItem, minimizeToTrayItem, trayIconStyleMenu,
                 new ToolStripSeparator(), startMinimizedItem, startWithWindowsItem,
                 new ToolStripSeparator(), language,
                 new ToolStripSeparator(), debugItem,
@@ -448,10 +452,41 @@ namespace AsusFanControlKimera.UI
             trayMenu.Items.Add(trayExit);
             trayIcon.Text = "Asus Fan Control Kimera";
             Icon applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            trayIcon.Icon = applicationIcon ?? SystemIcons.Application;
+            AddTrayIconChoice("Black", "TrayIconBlack", applicationIcon ?? SystemIcons.Application);
+            AddTrayIconChoice("White", "TrayIconWhite", whiteTrayIcon);
+            AddTrayIconChoice("Outlined", "TrayIconOutlined", outlinedTrayIcon);
             trayIcon.ContextMenuStrip = trayMenu;
             trayIcon.MouseDoubleClick += delegate { RestoreFromTray(); };
             Icon = applicationIcon ?? SystemIcons.Application;
+        }
+
+        private static Icon LoadTrayIcon(string resourceName)
+        {
+            using (var stream = typeof(MainForm).Assembly.GetManifestResourceStream(resourceName))
+            {
+                return new Icon(stream, SystemInformation.SmallIconSize);
+            }
+        }
+
+        private void AddTrayIconChoice(string style, string textKey, Icon icon)
+        {
+            var item = LocalizeItem(new ToolStripMenuItem { Name = style, Tag = icon }, textKey);
+            item.Click += delegate
+            {
+                SelectTrayIcon(style);
+                Settings.Default.TrayIconStyle = style;
+                Settings.Default.Save();
+            };
+            trayIconStyleMenu.DropDownItems.Add(item);
+        }
+
+        private void SelectTrayIcon(string style)
+        {
+            var items = trayIconStyleMenu.DropDownItems;
+            var selected = items[style ?? string.Empty] ?? items["Black"];
+            trayIcon.Icon = (Icon)selected.Tag;
+            foreach (ToolStripMenuItem item in items)
+                item.Checked = item == selected;
         }
 
         private void LoadSettings()
@@ -469,6 +504,7 @@ namespace AsusFanControlKimera.UI
                 Settings.Default.UpgradeRequired = false;
                 Settings.Default.Save();
             }
+            SelectTrayIcon(Settings.Default.TrayIconStyle);
             Strings.SetLanguage(Settings.Default.Language);
             ApplyLocalizedText();
             if (!string.IsNullOrEmpty(Program.InteractiveUserSid) &&
@@ -1537,6 +1573,8 @@ namespace AsusFanControlKimera.UI
                 controller.Dispose();
             trayIcon.Visible = false;
             trayIcon.Dispose();
+            whiteTrayIcon.Dispose();
+            outlinedTrayIcon.Dispose();
             trayModeIndicator.Dispose();
             curveProfileActionsMenu.Dispose();
         }
