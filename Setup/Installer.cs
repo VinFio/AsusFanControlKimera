@@ -9,6 +9,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
+using AsusFanControlKimera.Diagnostics;
 using AsusFanControlKimera.Localization;
 using AsusFanControlKimera.Security;
 using Microsoft.Win32;
@@ -28,6 +29,7 @@ namespace AsusFanControlKimera.Setup
         private const string ShortcutName = "Asus Fan Control Kimera.lnk";
         private const string PreferencesKeyPath = @"Software\AsusFanControlKimera";
         private const string AcceptedLocationsValue = "AcceptedUnprotectedLocations";
+        private const string LanguageValue = "Language";
         private static readonly string[] RuntimeFiles =
         {
             ExecutableName, ExecutableName + ".config", "AsusWinIO64.dll"
@@ -147,20 +149,57 @@ namespace AsusFanControlKimera.Setup
         /// </summary>
         internal static string EnsureInstalledPsExec()
         {
+            bool cancelled;
+            return EnsureInstalledPsExec(out cancelled);
+        }
+
+        internal static string EnsureInstalledPsExec(out bool cancelled)
+        {
+            cancelled = false;
             string target = Path.Combine(InstallDirectory, PsExecName);
             try
             {
-                if (File.Exists(target) && Authenticode.IsMicrosoftSigned(target))
-                    return target;
+                if (File.Exists(target))
+                {
+                    string targetDetails;
+                    if (Authenticode.VerifyMicrosoftSignature(target, out targetDetails))
+                    {
+                        DiagnosticLogger.LogStartup("PSEXEC",
+                            "Found installed PsExec: " + target + " (" + targetDetails + ")");
+                        return target;
+                    }
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Installed PsExec rejected: " + target + " (" + targetDetails + ")");
+                }
+                else
+                {
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Installed PsExec not found: " + target);
+                }
 
                 foreach (string candidate in ExistingPsExecCandidates())
                 {
-                    if (PathsEqual(candidate, target) || !File.Exists(candidate))
+                    if (PathsEqual(candidate, target))
                         continue;
+                    if (!File.Exists(candidate))
+                    {
+                        DiagnosticLogger.LogStartup("PSEXEC",
+                            "Candidate PsExec not found: " + candidate);
+                        continue;
+                    }
                     CopyWithRetry(candidate, target);
                     // La firma viene controllata sulla copia, già nella cartella protetta.
-                    if (Authenticode.IsMicrosoftSigned(target))
+                    string candidateDetails;
+                    if (Authenticode.VerifyMicrosoftSignature(target, out candidateDetails))
+                    {
+                        DiagnosticLogger.LogStartup("PSEXEC",
+                            "Copied and verified PsExec from " + candidate + " to " + target +
+                            " (" + candidateDetails + ")");
                         return target;
+                    }
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Candidate PsExec rejected after copy from " + candidate +
+                        " (" + candidateDetails + ")");
                     File.Delete(target);
                 }
 
@@ -169,12 +208,22 @@ namespace AsusFanControlKimera.Setup
                     Strings.Get("PsExecMissingTitle"), MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes)
+                {
+                    cancelled = true;
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "PsExec download cancelled by user.");
                     return null;
+                }
 
                 string download = target + ".download";
+                DiagnosticLogger.LogStartup("PSEXEC",
+                    "Downloading PsExec from " + PsExecDownloadUrl);
                 DownloadFile(PsExecDownloadUrl, download);
-                if (!Authenticode.IsMicrosoftSigned(download))
+                string downloadDetails;
+                if (!Authenticode.VerifyMicrosoftSignature(download, out downloadDetails))
                 {
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Downloaded PsExec rejected (" + downloadDetails + ")");
                     File.Delete(download);
                     throw new InvalidOperationException(
                         Strings.Format("PsExecInvalidSignature", PsExecDownloadUrl));
@@ -182,11 +231,17 @@ namespace AsusFanControlKimera.Setup
                 if (File.Exists(target))
                     File.Delete(target);
                 File.Move(download, target);
+                DiagnosticLogger.LogStartup("PSEXEC",
+                    "Downloaded and verified PsExec: " + target + " (" + downloadDetails + ")");
                 return target;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Strings.Format("PsExecDownloadFailed", ex.Message),
+                DiagnosticLogger.LogStartup("ERROR",
+                    "Failed to prepare installed PsExec: " + ex);
+                MessageBox.Show(
+                    Strings.Format("PsExecDownloadFailed", ex.Message) + "\n\n" +
+                    Program.FormatStartupLogHint(),
                     Strings.Get("PsExecMissingTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return null;
             }
@@ -197,8 +252,27 @@ namespace AsusFanControlKimera.Setup
         {
             var candidates = new List<string> { Path.Combine(InstallDirectory, PsExecName) };
             candidates.AddRange(ExistingPsExecCandidates());
-            return candidates.FirstOrDefault(path =>
-                File.Exists(path) && Authenticode.IsMicrosoftSigned(path));
+            foreach (string path in candidates)
+            {
+                if (!File.Exists(path))
+                {
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Candidate PsExec not found: " + path);
+                    continue;
+                }
+                string details;
+                if (Authenticode.VerifyMicrosoftSignature(path, out details))
+                {
+                    DiagnosticLogger.LogStartup("PSEXEC",
+                        "Found signed PsExec: " + path + " (" + details + ")");
+                    return path;
+                }
+                DiagnosticLogger.LogStartup("PSEXEC",
+                    "Candidate PsExec rejected: " + path + " (" + details + ")");
+            }
+            DiagnosticLogger.LogStartup("PSEXEC",
+                "No validly signed PsExec found in portable mode.");
+            return null;
         }
 
         private static IEnumerable<string> ExistingPsExecCandidates()
@@ -244,6 +318,71 @@ namespace AsusFanControlKimera.Setup
             {
                 // Al prossimo avvio la domanda verrà semplicemente ripetuta.
             }
+        }
+
+        internal static string GetPreferredLanguage(string userSid)
+        {
+            try
+            {
+                using (RegistryKey key = OpenPreferencesKey(userSid, false))
+                {
+                    if (key == null)
+                        return null;
+                    return Strings.NormalizeLanguage(key.GetValue(LanguageValue) as string);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static void SavePreferredLanguage(string userSid, string language)
+        {
+            string normalized = Strings.NormalizeLanguage(language);
+            if (normalized == null)
+                return;
+            try
+            {
+                using (RegistryKey key = OpenPreferencesKey(userSid, true))
+                {
+                    if (key != null)
+                        key.SetValue(LanguageValue, normalized, RegistryValueKind.String);
+                }
+            }
+            catch
+            {
+                // La preferenza resta comunque salvata in Settings.Default.Language.
+            }
+        }
+
+        internal static void ClearPreferredLanguage(string userSid)
+        {
+            try
+            {
+                using (RegistryKey key = OpenPreferencesKey(userSid, true))
+                {
+                    if (key != null)
+                        key.DeleteValue(LanguageValue, false);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static RegistryKey OpenPreferencesKey(string userSid, bool writable)
+        {
+            if (!string.IsNullOrEmpty(userSid))
+            {
+                string path = userSid + @"\" + PreferencesKeyPath;
+                return writable
+                    ? Registry.Users.CreateSubKey(path)
+                    : Registry.Users.OpenSubKey(path, false);
+            }
+            return writable
+                ? Registry.CurrentUser.CreateSubKey(PreferencesKeyPath)
+                : Registry.CurrentUser.OpenSubKey(PreferencesKeyPath, false);
         }
 
         /// <summary>

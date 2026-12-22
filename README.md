@@ -20,9 +20,8 @@ This project does not introduce a new hardware control engine. It combines the w
 - built-in installation, update, and uninstallation, without a separate setup program;
 - minimized startup and startup with Windows without a UAC prompt at every login;
 - optional release of fan control when the application exits;
-- optional debugging through a rotating diagnostic log;
-- complete Italian, English, and Russian interface, switchable at runtime from
-  **Options > Language** (`Opzioni > Lingua` in Italian).
+- optional debugging through a rotating diagnostic log, plus automatic startup diagnostics independent of the Debug option;
+- complete Italian, English, and Russian interface and installer prompts with automatic Windows language detection, English fallback, and preservation of manual language choices from **Options > Language** (`Opzioni > Lingua` in Italian, `Параметры > Язык` in Russian).
 
 ## Fan Curve Profiles
 
@@ -79,7 +78,15 @@ The application first elevates as administrator and then uses PsExec with
 of the working AsusFanControl application.
 
 Before relaunching as `SYSTEM`, Kimera preserves the SID of the interactive
-user, so **Start with Windows** is configured for the actual user.
+user, so **Start with Windows** is configured for the actual user, and forwards
+the active and Windows UI language settings so prompts match the user's locale.
+
+When launching a `SYSTEM` instance that supports startup verification, Kimera
+creates privileged per-launch handshake events to confirm initialization (or
+promptly detect startup failure). It also captures bounded `PsExec` stdout/stderr
+output and exit codes so timeout and launch failures report actionable details
+together with the active startup log path. For backward compatibility, launching
+an older pre-existing installed copy skips the handshake check.
 
 A global mutex prevents multiple Windows sessions from controlling the same
 hardware at the same time.
@@ -118,9 +125,12 @@ Fody, and Microsoft.Extensions.DependencyInjection are not required.
   mode;
 - enable Debug when diagnosing intermittent hardware or firmware behavior.
 
-When Debug is enabled, Kimera writes to
-`C:\ProgramData\AsusFanControlKimera\kimera-debug.log`. The SYSTEM account used
-by Kimera normally has permission to create and update this location.
+When Debug is enabled, Kimera writes runtime telemetry to
+`%PROGRAMDATA%\AsusFanControlKimera\kimera-debug.log` (typically
+`C:\ProgramData\AsusFanControlKimera\kimera-debug.log`). Startup diagnostics are
+recorded automatically in `kimera-startup.log` even when Debug is disabled (see
+[Diagnostic Log](#diagnostic-log)). The SYSTEM account used by Kimera normally
+has permission to create and update these locations.
 
 ## Download
 
@@ -161,9 +171,19 @@ choice is remembered for that folder. Kimera can be installed later from
 **Update:** extract the new version anywhere and run it. Kimera detects the
 installed version and offers **Update**. The running instance is closed in an
 orderly way, returning the fans to the firmware, and the files are replaced.
-Settings, curve profiles, and automatic startup are kept. Versions earlier than
-1.4.0 cannot be closed automatically: Kimera asks you to exit them from the
+Settings, curve profiles, language preferences, and automatic startup are kept.
+If migrating previous settings fails on startup, Kimera suspends settings writes
+for that session (and blocks **Reset Settings**) to protect existing settings,
+profiles, and curves, and retries migration on the next startup. Versions earlier
+than 1.4.0 cannot be closed automatically: Kimera asks you to exit them from the
 notification area icon first.
+
+**Language selection:** on first launch, Kimera automatically selects Italian
+or Russian when the Windows UI language matches `it`/`it-*` or `ru`/`ru-*`, and
+defaults to English for all other languages. Both the interface and installer
+prompts follow this selection. Once you choose a language manually under
+**Options > Language**, that preference is preserved in your user profile
+(`HKCU\Software\AsusFanControlKimera\Language`) across updates and restarts.
 
 **Start with Windows** (available once installed) registers a Windows scheduled
 task named `AsusFanControlKimera`. It starts the installed Kimera 15 seconds
@@ -175,8 +195,9 @@ is converted automatically.
 **Uninstall:** use **Options > Uninstall Kimera** from the installed copy. Fan
 control is returned to the firmware, the scheduled task and the Start menu
 shortcut are removed, and the installation folder is deleted after Kimera
-closes. The diagnostic log in `C:\ProgramData\AsusFanControlKimera` and the
-application settings are kept.
+closes. The logs in `%PROGRAMDATA%\AsusFanControlKimera` (and any per-user
+startup log in `%LOCALAPPDATA%\AsusFanControlKimera`) and the application
+settings are kept.
 
 ## Building from Source
 
@@ -252,24 +273,52 @@ Every file it executes or loads therefore runs with the same privileges.
 
 ## Diagnostic Log
 
-The diagnostic log can be enabled from:
+Kimera maintains separate startup and runtime logs.
+
+### Startup diagnostic logs (automatic)
+
+Startup diagnostics are written automatically on every launch, **independent of**
+the `Options > Debug` setting. Entries include the process ID (`[pid=...]`) and
+cover elevation, language resolution, installation/update actions, PsExec
+discovery and signature verification, PsExec execution and exit status, SYSTEM
+handshake confirmation, settings migration, and hardware initialization.
+
+Two locations are used depending on process privileges:
+
+- `%LOCALAPPDATA%\AsusFanControlKimera\kimera-startup.log` — written by
+  **non-elevated** processes (for example, the initial launch before UAC
+  elevation) inside the current user's profile using a local mutex, without
+  weakening permissions on `ProgramData`.
+- `%PROGRAMDATA%\AsusFanControlKimera\kimera-startup.log` — written by
+  **elevated Administrator and `SYSTEM`** processes (installer/update steps,
+  PsExec execution, SYSTEM startup, and hardware initialization) in the
+  protected `ProgramData` folder using a privileged cross-process mutex.
+
+### Runtime debug log (optional)
+
+The runtime diagnostic log can be enabled from:
 
 `Options > Debug`
 
 The log file is stored at:
 
-`C:\ProgramData\AsusFanControlKimera\kimera-debug.log`
+`%PROGRAMDATA%\AsusFanControlKimera\kimera-debug.log` (typically `C:\ProgramData\AsusFanControlKimera\kimera-debug.log`)
 
-It contains:
+Unlike `kimera-startup.log`, `kimera-debug.log` is written **only** when
+`Options > Debug` is enabled and only by privileged (`Administrator`/`SYSTEM`)
+processes. It contains:
 
 - temperature, RPM, and PWM snapshots;
 - mode changes;
 - hardware and control errors;
 - fail-safe activations.
 
-The maximum file size is 1 MB. When this limit is reached, Kimera automatically retains approximately 768 KB of the most recent log entries.
+Each log file has a maximum size of 1 MB. When this limit is reached, Kimera
+automatically retains approximately 768 KB of the most recent entries using
+atomic replacement.
 
-Any log-writing error is ignored to prevent diagnostic logging from interfering with fan control.
+Any log-writing error is ignored to prevent diagnostic logging from interfering
+with startup or fan control.
 
 When a fail-safe condition is triggered, Kimera displays a persistent warning window containing:
 
@@ -278,6 +327,26 @@ When a fail-safe condition is triggered, Kimera displays a persistent warning wi
 - the affected fans;
 - the latest observed values;
 - the result of the attempt to return control to the firmware.
+
+## Troubleshooting Startup Failures
+
+If Kimera fails to start, does not appear in the notification area, or reports a
+`PsExec` / `SYSTEM` initialization error, include the following information when
+opening an issue:
+
+- Windows version/build (e.g., Windows 11 24H2) and installed .NET Framework 4.x version;
+- ASUS laptop model (and ASUS System Control Interface v3 version, if known);
+- Kimera version, whether it is installed in `Program Files` or running portable, and whether you upgraded from an earlier version;
+- the exact error message displayed (including any `PsExec` exit code or output details);
+- relevant excerpts from both startup logs:
+  - `%LOCALAPPDATA%\AsusFanControlKimera\kimera-startup.log`
+  - `%PROGRAMDATA%\AsusFanControlKimera\kimera-startup.log`
+- relevant excerpts from `%PROGRAMDATA%\AsusFanControlKimera\kimera-debug.log` if `Options > Debug` was enabled;
+- where `PsExec.exe` came from (copied from an existing installation or downloaded) and whether any other fan-control utilities were running.
+
+> **Privacy reminder:** Before posting logs publicly, review and redact personal
+> information such as Windows usernames, user profile paths, account SIDs,
+> hostnames, or private folder names.
 
 ## Credits and Attribution
 

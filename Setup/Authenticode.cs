@@ -24,21 +24,42 @@ namespace AsusFanControlKimera.Setup
         /// </summary>
         internal static bool IsMicrosoftSigned(string path)
         {
+            string details;
+            return VerifyMicrosoftSignature(path, out details);
+        }
+
+        internal static bool VerifyMicrosoftSignature(string path, out string details)
+        {
             try
             {
-                if (!HasValidSignature(path))
+                int trustResult = CheckSignature(path);
+                if (trustResult != 0)
+                {
+                    details = string.Format("invalid signature (WinVerifyTrust=0x{0:X8})",
+                        trustResult);
                     return false;
+                }
                 using (var certificate = new X509Certificate2(
                     X509Certificate.CreateFromSignedFile(path)))
-                    return MicrosoftOrganization.IsMatch(certificate.Subject);
+                {
+                    string subject = certificate.Subject ?? string.Empty;
+                    if (MicrosoftOrganization.IsMatch(subject))
+                    {
+                        details = "valid Microsoft signature (" + subject + ")";
+                        return true;
+                    }
+                    details = "valid signature but untrusted publisher (" + subject + ")";
+                    return false;
+                }
             }
-            catch
+            catch (Exception ex)
             {
+                details = "verification error (" + ex.GetType().Name + ": " + ex.Message + ")";
                 return false;
             }
         }
 
-        private static bool HasValidSignature(string path)
+        private static int CheckSignature(string path)
         {
             var fileInfo = new WintrustFileInfo
             {
@@ -60,7 +81,7 @@ namespace AsusFanControlKimera.Setup
                     dwProvFlags = WtdCacheOnlyUrlRetrieval
                 };
                 Guid action = GenericVerifyV2;
-                return WinVerifyTrust(new IntPtr(-1), ref action, ref data) == 0;
+                return WinVerifyTrust(new IntPtr(-1), ref action, ref data);
             }
             finally
             {

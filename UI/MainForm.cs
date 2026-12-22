@@ -86,7 +86,11 @@ namespace AsusFanControlKimera.UI
         private IList<int> lastObservedFanSpeeds = new List<int>();
         private FailSafeDialog failSafeDialog;
 
-        internal MainForm()
+        internal MainForm() : this(null)
+        {
+        }
+
+        internal MainForm(Action onStartupInitialized)
         {
             Text = "Asus Fan Control Kimera";
             StartPosition = FormStartPosition.CenterScreen;
@@ -94,18 +98,47 @@ namespace AsusFanControlKimera.UI
             Size = new Size(850, 735);
             Font = new Font("Segoe UI", 9F);
 
-            BuildUi();
-            LoadSettings();
-            InitializeHardware();
+            try
+            {
+                DiagnosticLogger.LogStartup("STARTUP", "Initializing main window.");
+                BuildUi();
+                DiagnosticLogger.LogStartup("STARTUP", "Main window UI built.");
+                LoadSettings();
+                DiagnosticLogger.LogStartup("SETTINGS", string.Format(
+                    "Settings loaded (mode={0}; language={1}; debug={2}).",
+                    Settings.Default.Mode, Strings.CurrentLanguage, Settings.Default.DebugEnabled));
 
-            refreshTimer.Tick += RefreshTimerTick;
-            startupTimer.Interval = 750;
-            startupTimer.Tick += StartupTimerTick;
-            curveCommitTimer.Interval = 400;
-            curveCommitTimer.Tick += CurveCommitTimerTick;
-            Shown += MainFormShown;
-            FormClosing += MainFormClosing;
-            Resize += MainFormResize;
+                string hardwareError = InitializeHardware();
+                refreshTimer.Tick += RefreshTimerTick;
+                startupTimer.Interval = 750;
+                startupTimer.Tick += StartupTimerTick;
+                curveCommitTimer.Interval = 400;
+                curveCommitTimer.Tick += CurveCommitTimerTick;
+                Shown += MainFormShown;
+                FormClosing += MainFormClosing;
+                Resize += MainFormResize;
+
+                if (onStartupInitialized != null)
+                    onStartupInitialized();
+                if (Settings.Default.MigrationFailed)
+                {
+                    MessageBox.Show(
+                        Strings.Format("SettingsMigrationFailed",
+                            Settings.Default.MigrationErrorMessage ?? string.Empty,
+                            Program.FormatStartupLogHint()),
+                        Strings.Get("ErrorTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                if (hardwareError != null)
+                {
+                    MessageBox.Show(Strings.Format("HardwareInitFailedText", hardwareError),
+                        Strings.Get("HardwareUnavailableTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            catch
+            {
+                TryEmergencyReleaseHardware();
+                throw;
+            }
         }
 
         private void BuildUi()
@@ -491,24 +524,27 @@ namespace AsusFanControlKimera.UI
 
         private void LoadSettings()
         {
-            if (Settings.Default.UpgradeRequired)
-            {
-                try
-                {
-                    Settings.Default.Upgrade();
-                }
-                catch
-                {
-                    // Prima installazione o profilo precedente non disponibile.
-                }
-                Settings.Default.UpgradeRequired = false;
-                Settings.Default.Save();
-            }
+            bool migrated = Settings.Default.EnsureMigrated();
             SelectTrayIcon(Settings.Default.TrayIconStyle);
-            Strings.SetLanguage(Settings.Default.Language);
+            string legacyOwnerSid = Program.NormalizeSid(Settings.Default.InteractiveUserSid);
+            string savedLanguage = Strings.NormalizeLanguage(Settings.Default.Language);
+            string registryLanguage = Installer.GetPreferredLanguage(Program.InteractiveUserSid);
+            if (registryLanguage != null)
+            {
+                Strings.SetLanguage(registryLanguage);
+            }
+            else if (savedLanguage != null &&
+                Program.CanUseLegacyLanguageForUser(Program.InteractiveUserSid, legacyOwnerSid))
+            {
+                Strings.SetLanguage(savedLanguage);
+                if (migrated)
+                    Installer.SavePreferredLanguage(Program.InteractiveUserSid, savedLanguage);
+            }
             ApplyLocalizedText();
-            if (!string.IsNullOrEmpty(Program.InteractiveUserSid) &&
-                Settings.Default.InteractiveUserSid != Program.InteractiveUserSid)
+            if (migrated &&
+                !string.IsNullOrEmpty(Program.InteractiveUserSid) &&
+                Program.CanUpdateLegacySettingsOwner(Program.InteractiveUserSid, legacyOwnerSid, savedLanguage) &&
+                !string.Equals(Settings.Default.InteractiveUserSid, Program.InteractiveUserSid, StringComparison.OrdinalIgnoreCase))
             {
                 Settings.Default.InteractiveUserSid = Program.InteractiveUserSid;
                 Settings.Default.Save();
@@ -531,7 +567,8 @@ namespace AsusFanControlKimera.UI
             curveProfiles = CurveProfileStore.Deserialize(Settings.Default.CurveProfiles).ToList();
             CurveProfile activeProfile = FindCurveProfile(Settings.Default.ActiveCurveProfile);
             activeCurveProfileName = activeProfile == null ? null : activeProfile.Name;
-            if (Settings.Default.ActiveCurveProfile != (activeCurveProfileName ?? string.Empty))
+            if (migrated &&
+                Settings.Default.ActiveCurveProfile != (activeCurveProfileName ?? string.Empty))
             {
                 Settings.Default.ActiveCurveProfile = activeCurveProfileName ?? string.Empty;
                 Settings.Default.Save();
@@ -544,20 +581,25 @@ namespace AsusFanControlKimera.UI
             loading = false;
         }
 
-        private void InitializeHardware()
+        private string InitializeHardware()
         {
+            DiagnosticLogger.LogStartup("HARDWARE", "Initializing hardware engine.");
             try
             {
                 controller = new AsusFanController();
                 DiagnosticLogger.Log("STARTUP", "Motore AsusFanControl inizializzato.");
+                DiagnosticLogger.LogStartup("HARDWARE",
+                    "Hardware engine initialized; waiting for hardware table.");
                 statusValue.Text = Strings.Get("EngineWaiting");
                 SetControlsAvailable(false);
                 refreshTimer.Interval = (int)interval.Value;
                 startupTimer.Start();
+                return null;
             }
             catch (Exception ex)
             {
                 DiagnosticLogger.Log("ERROR", "Inizializzazione hardware fallita: " + ex);
+                DiagnosticLogger.LogStartup("ERROR", "Hardware initialization failed: " + ex);
                 statusValue.Text = Strings.Format("HardwareUnavailable", ex.Message);
                 statusValue.ForeColor = Color.Firebrick;
                 // Mostra Sistema ASUS senza sovrascrivere la modalità salvata:
@@ -567,8 +609,7 @@ namespace AsusFanControlKimera.UI
                 loading = false;
                 curveText.Enabled = false;
                 SetControlsAvailable(false);
-                MessageBox.Show(Strings.Format("HardwareInitFailedText", ex.Message),
-                    Strings.Get("HardwareUnavailableTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return ex.Message;
             }
         }
 
@@ -580,6 +621,8 @@ namespace AsusFanControlKimera.UI
                 int fanCount = await Task.Run(delegate { return controller.FanCount; });
                 DiagnosticLogger.Log("STARTUP",
                     string.Format("Hardware pronto; fanCount={0}.", fanCount));
+                DiagnosticLogger.LogStartup("HARDWARE",
+                    string.Format("Hardware ready; fanCount={0}.", fanCount));
                 statusValue.Text = Strings.Format("HardwareReady", fanCount);
                 SetControlsAvailable(true);
                 DiagnosticLogger.Log("MODE",
@@ -591,6 +634,7 @@ namespace AsusFanControlKimera.UI
             catch (Exception ex)
             {
                 DiagnosticLogger.Log("ERROR", "Tabella hardware non pronta: " + ex);
+                DiagnosticLogger.LogStartup("ERROR", "Hardware table not ready: " + ex);
                 SetControlsAvailable(false);
                 statusValue.ForeColor = Color.Firebrick;
                 statusValue.Text = Strings.Format("HardwareNotReady", ex.Message);
@@ -1581,6 +1625,17 @@ namespace AsusFanControlKimera.UI
 
         private void ResetSettings(object sender, EventArgs e)
         {
+            if (Settings.Default.MigrationFailed)
+            {
+                DiagnosticLogger.LogStartup("WARNING",
+                    "ResetSettings blocked because settings migration failed during this startup.");
+                MessageBox.Show(
+                    Strings.Format("SettingsMigrationFailed",
+                        Settings.Default.MigrationErrorMessage ?? string.Empty,
+                        Program.FormatStartupLogHint()),
+                    Strings.Get("ErrorTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (MessageBox.Show(Strings.Get("ResetPrompt"), "Kimera",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
@@ -1589,6 +1644,7 @@ namespace AsusFanControlKimera.UI
             Settings.Default.UpgradeRequired = false;
             Settings.Default.InteractiveUserSid = Program.InteractiveUserSid ?? string.Empty;
             Settings.Default.Save();
+            Installer.ClearPreferredLanguage(Program.InteractiveUserSid);
             exiting = true;
             Close();
             try
@@ -1642,12 +1698,23 @@ namespace AsusFanControlKimera.UI
 
         private void ChangeLanguage(string language)
         {
-            if (Strings.CurrentLanguage == language)
+            string normalized = Strings.NormalizeLanguage(language);
+            if (normalized == null || Strings.CurrentLanguage == normalized)
                 return;
 
-            Strings.SetLanguage(language);
-            Settings.Default.Language = Strings.CurrentLanguage;
-            Settings.Default.Save();
+            Strings.SetLanguage(normalized);
+            if (!Settings.Default.MigrationFailed)
+            {
+                Installer.SavePreferredLanguage(Program.InteractiveUserSid, Strings.CurrentLanguage);
+                string legacyOwnerSid = Program.NormalizeSid(Settings.Default.InteractiveUserSid);
+                string legacyLanguage = Strings.NormalizeLanguage(Settings.Default.Language);
+                if (Program.CanUpdateLegacySettingsOwner(
+                    Program.InteractiveUserSid, legacyOwnerSid, legacyLanguage))
+                {
+                    Settings.Default.Language = Strings.CurrentLanguage;
+                    Settings.Default.Save();
+                }
+            }
             ApplyLocalizedText();
             statusValue.ForeColor = Color.DimGray;
             statusValue.Text = Strings.Get("LanguageChanged");

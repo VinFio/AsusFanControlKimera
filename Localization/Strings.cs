@@ -158,7 +158,15 @@ namespace AsusFanControlKimera.Localization
                 { "UninstallTitle", "Disinstalla Kimera" },
                 { "UninstallPrompt", "Disinstallare Kimera?\n\nIl controllo delle ventole verrà restituito al firmware ASUS. Verranno rimossi l'avvio automatico, il collegamento nel menu Start e la cartella:\n{0}\n\nIl registro diagnostico in ProgramData non viene eliminato." },
                 { "UninstallFailed", "Disinstallazione non completata:\n{0}" },
-                { "StartupRequiresInstall", "Disponibile dopo aver installato Kimera in Program Files (menu Opzioni)." }
+                { "StartupRequiresInstall", "Disponibile dopo aver installato Kimera in Program Files (menu Opzioni)." },
+                { "StartupLogHint", "Log di avvio: {0}" },
+                { "StartupLogUnavailable", "Log di avvio non disponibile." },
+                { "LaunchSystemTimeout", "PsExec non ha risposto entro {0} secondi durante l'avvio di Kimera come SYSTEM.{1}\n\n{2}" },
+                { "LaunchSystemUnconfirmed", "Impossibile confermare l'inizializzazione di Kimera come SYSTEM entro {0} secondi.\n\nCodice uscita PsExec: {1}{2}\n\n{3}" },
+                { "LaunchSystemOutputDetails", "\n\nDettagli PsExec:\n{0}" },
+                { "LaunchSystemHandshakeFailed", "Impossibile creare gli eventi di verifica per l'avvio di Kimera come SYSTEM.\n\n{0}\n\n{1}" },
+                { "StartupFailedText", "Si è verificato un errore imprevisto durante l'avvio di Kimera.\n\n{0}\n\n{1}" },
+                { "SettingsMigrationFailed", "Impossibile migrare le impostazioni precedenti.\n\n{0}\n\nIl salvataggio delle impostazioni è stato sospeso per proteggere configurazioni, profili e curve esistenti. La migrazione verrà ritentata al prossimo avvio.\n\n{1}" }
             };
 
         private static readonly IDictionary<string, string> EnglishStrings =
@@ -308,20 +316,79 @@ namespace AsusFanControlKimera.Localization
                 { "UninstallTitle", "Uninstall Kimera" },
                 { "UninstallPrompt", "Uninstall Kimera?\n\nFan control will be returned to the ASUS firmware. Automatic startup, the Start menu shortcut, and this folder will be removed:\n{0}\n\nThe diagnostic log in ProgramData is not deleted." },
                 { "UninstallFailed", "Uninstallation not completed:\n{0}" },
-                { "StartupRequiresInstall", "Available after installing Kimera to Program Files (Options menu)." }
+                { "StartupRequiresInstall", "Available after installing Kimera to Program Files (Options menu)." },
+                { "StartupLogHint", "Startup log: {0}" },
+                { "StartupLogUnavailable", "Startup log unavailable." },
+                { "LaunchSystemTimeout", "PsExec did not respond within {0} seconds while starting Kimera as SYSTEM.{1}\n\n{2}" },
+                { "LaunchSystemUnconfirmed", "Kimera could not confirm SYSTEM initialization within {0} seconds.\n\nPsExec exit code: {1}{2}\n\n{3}" },
+                { "LaunchSystemOutputDetails", "\n\nPsExec details:\n{0}" },
+                { "LaunchSystemHandshakeFailed", "Unable to create startup verification events for launching Kimera as SYSTEM.\n\n{0}\n\n{1}" },
+                { "StartupFailedText", "An unexpected error occurred while starting Kimera.\n\n{0}\n\n{1}" },
+                { "SettingsMigrationFailed", "Unable to migrate previous settings.\n\n{0}\n\nSaving settings has been suspended to protect existing settings, profiles, and fan curves. Migration will be retried at the next startup.\n\n{1}" }
             };
 
-        private static string currentLanguage = Italian;
+        private static readonly string InitialWindowsUiCultureName = CaptureWindowsUiCultureName();
+        private static string currentLanguage = English;
 
         internal static string CurrentLanguage { get { return currentLanguage; } }
+        internal static string WindowsUiCultureName { get { return InitialWindowsUiCultureName; } }
+
+        internal static string NormalizeLanguage(string language)
+        {
+            if (string.IsNullOrWhiteSpace(language))
+                return null;
+            string trimmed = language.Trim();
+            if (string.Equals(trimmed, Italian, StringComparison.OrdinalIgnoreCase))
+                return Italian;
+            if (string.Equals(trimmed, English, StringComparison.OrdinalIgnoreCase))
+                return English;
+            if (string.Equals(trimmed, Russian, StringComparison.OrdinalIgnoreCase))
+                return Russian;
+            return null;
+        }
+
+        internal static string MapCultureLanguage(string cultureName)
+        {
+            if (string.IsNullOrWhiteSpace(cultureName))
+                return English;
+            string trimmed = cultureName.Trim();
+            if (string.Equals(trimmed, Italian, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("it-", StringComparison.OrdinalIgnoreCase))
+                return Italian;
+            if (string.Equals(trimmed, Russian, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("ru-", StringComparison.OrdinalIgnoreCase))
+                return Russian;
+            return English;
+        }
+
+        internal static string DetectWindowsLanguage()
+        {
+            try
+            {
+                return MapCultureLanguage(InitialWindowsUiCultureName);
+            }
+            catch
+            {
+                return English;
+            }
+        }
+
+        private static string CaptureWindowsUiCultureName()
+        {
+            try
+            {
+                CultureInfo uiCulture = CultureInfo.CurrentUICulture;
+                return uiCulture == null ? string.Empty : uiCulture.Name;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
 
         internal static void SetLanguage(string language)
         {
-            currentLanguage = string.Equals(language, English, StringComparison.OrdinalIgnoreCase)
-                ? English
-                : string.Equals(language, Russian, StringComparison.OrdinalIgnoreCase)
-                    ? Russian
-                    : Italian;
+            currentLanguage = NormalizeLanguage(language) ?? English;
             CultureInfo uiCulture = CultureInfo.GetCultureInfo(currentLanguage);
             Thread.CurrentThread.CurrentUICulture = uiCulture;
             CultureInfo.DefaultThreadCurrentUICulture = uiCulture;
@@ -334,6 +401,8 @@ namespace AsusFanControlKimera.Localization
                 ? EnglishStrings
                 : currentLanguage == Russian ? RussianStrings : ItalianStrings;
             if (selected.TryGetValue(key, out value))
+                return value;
+            if (EnglishStrings.TryGetValue(key, out value))
                 return value;
             if (ItalianStrings.TryGetValue(key, out value))
                 return value;

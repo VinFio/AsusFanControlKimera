@@ -1,11 +1,108 @@
+using System;
 using System.Configuration;
+using AsusFanControlKimera.Diagnostics;
 
 namespace AsusFanControlKimera.Properties
 {
     internal sealed class Settings : ApplicationSettingsBase
     {
         private static readonly Settings instance = (Settings)Synchronized(new Settings());
+        private static readonly object MigrationSync = new object();
+        private bool migrationAttempted;
+        private bool migrationFailed;
+        private bool saveSkipLogged;
+        private string migrationErrorMessage;
+
         internal static Settings Default { get { return instance; } }
+
+        internal bool MigrationFailed
+        {
+            get
+            {
+                lock (MigrationSync)
+                    return migrationFailed;
+            }
+        }
+
+        internal string MigrationErrorMessage
+        {
+            get
+            {
+                lock (MigrationSync)
+                    return migrationErrorMessage;
+            }
+        }
+
+        internal bool EnsureMigrated()
+        {
+            return EnsureMigratedCore(Upgrade, base.Save);
+        }
+
+        internal bool EnsureMigratedCore(Action upgradeAction, Action saveAction)
+        {
+            lock (MigrationSync)
+            {
+                if (migrationAttempted)
+                    return !migrationFailed;
+
+                migrationAttempted = true;
+                if (!UpgradeRequired)
+                    return true;
+
+                try
+                {
+                    upgradeAction();
+                }
+                catch (Exception ex)
+                {
+                    migrationFailed = true;
+                    migrationErrorMessage = ex.Message;
+                    DiagnosticLogger.LogStartup("ERROR",
+                        "Settings upgrade failed; writes suspended to preserve existing settings and allow retry on next startup: " + ex);
+                    return false;
+                }
+
+                try
+                {
+                    UpgradeRequired = false;
+                    saveAction();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    UpgradeRequired = true;
+                    migrationFailed = true;
+                    migrationErrorMessage = ex.Message;
+                    DiagnosticLogger.LogStartup("ERROR",
+                        "Settings upgrade succeeded but saving migrated state failed; writes suspended to allow retry on next startup: " + ex);
+                    return false;
+                }
+            }
+        }
+
+        public override void Save()
+        {
+            SaveCore(base.Save);
+        }
+
+        internal bool SaveCore(Action saveAction)
+        {
+            lock (MigrationSync)
+            {
+                if (migrationFailed)
+                {
+                    if (!saveSkipLogged)
+                    {
+                        saveSkipLogged = true;
+                        DiagnosticLogger.LogStartup("WARNING",
+                            "Skipped Settings.Save() because settings migration failed during this startup.");
+                    }
+                    return false;
+                }
+            }
+            saveAction();
+            return true;
+        }
 
         [UserScopedSetting, DefaultSettingValue("System")]
         public string Mode { get { return (string)this["Mode"]; } set { this["Mode"] = value; } }
@@ -48,7 +145,7 @@ namespace AsusFanControlKimera.Properties
             set { this["ActiveCurveProfile"] = value; }
         }
 
-        [UserScopedSetting, DefaultSettingValue("True")]
+        [UserScopedSetting, NoSettingsVersionUpgrade, DefaultSettingValue("True")]
         public bool UpgradeRequired
         {
             get { return (bool)this["UpgradeRequired"]; }
@@ -72,7 +169,7 @@ namespace AsusFanControlKimera.Properties
         [UserScopedSetting, DefaultSettingValue("Black")]
         public string TrayIconStyle { get { return (string)this["TrayIconStyle"]; } set { this["TrayIconStyle"] = value; } }
 
-        [UserScopedSetting, DefaultSettingValue("it")]
+        [UserScopedSetting, DefaultSettingValue("")]
         public string Language
         {
             get { return (string)this["Language"]; }

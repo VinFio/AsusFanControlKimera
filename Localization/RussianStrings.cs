@@ -152,7 +152,15 @@ namespace AsusFanControlKimera.Localization
                 { "UninstallTitle", "Удаление Kimera" },
                 { "UninstallPrompt", "Удалить Kimera?\n\nУправление вентиляторами будет возвращено прошивке ASUS. Будут удалены автозапуск, ярлык в меню «Пуск» и папка:\n{0}\n\nЖурнал диагностики в ProgramData не удаляется." },
                 { "UninstallFailed", "Удаление не завершено:\n{0}" },
-                { "StartupRequiresInstall", "Доступно после установки Kimera в Program Files (меню «Параметры»)." }
+                { "StartupRequiresInstall", "Доступно после установки Kimera в Program Files (меню «Параметры»)." },
+                { "StartupLogHint", "Журнал запуска: {0}" },
+                { "StartupLogUnavailable", "Журнал запуска недоступен." },
+                { "LaunchSystemTimeout", "PsExec не ответил в течение {0} с при запуске Kimera от имени SYSTEM.{1}\n\n{2}" },
+                { "LaunchSystemUnconfirmed", "Не удалось подтвердить инициализацию Kimera от имени SYSTEM в течение {0} с.\n\nКод завершения PsExec: {1}{2}\n\n{3}" },
+                { "LaunchSystemOutputDetails", "\n\nСведения PsExec:\n{0}" },
+                { "LaunchSystemHandshakeFailed", "Не удалось создать события проверки запуска Kimera от имени SYSTEM.\n\n{0}\n\n{1}" },
+                { "StartupFailedText", "Во время запуска Kimera произошла непредвиденная ошибка.\n\n{0}\n\n{1}" },
+                { "SettingsMigrationFailed", "Не удалось перенести предыдущие настройки.\n\n{0}\n\nСохранение настроек приостановлено, чтобы защитить существующие параметры, профили и кривые вентиляторов. Попытка переноса будет повторена при следующем запуске.\n\n{1}" }
             };
     }
 }
